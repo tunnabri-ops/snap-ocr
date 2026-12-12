@@ -13,6 +13,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+from .table import tsv_to_table
 from .textutil import clean_ocr_text
 
 LANGUAGES = {
@@ -53,11 +54,18 @@ def find_tesseract() -> str | None:
     return shutil.which("tesseract")
 
 
-def build_command(tesseract: str, image_path: str, language: str) -> list[str]:
-    return [tesseract, image_path, "stdout", "-l", language, "--psm", "6"]
+def build_command(tesseract: str, image_path: str, language: str,
+                  table_mode: bool = False) -> list[str]:
+    cmd = [tesseract, image_path, "stdout", "-l", language, "--psm", "6"]
+    if table_mode:
+        # TSV output carries word positions, which table.py turns back
+        # into rows and columns.
+        cmd.append("tsv")
+    return cmd
 
 
-def run_ocr_on_file(image_path: str | Path, language: str = DEFAULT_LANGUAGE) -> str:
+def run_ocr_on_file(image_path: str | Path, language: str = DEFAULT_LANGUAGE,
+                    table_mode: bool = False) -> str:
     tesseract = find_tesseract()
     if not tesseract:
         raise TesseractNotFound(
@@ -65,7 +73,7 @@ def run_ocr_on_file(image_path: str | Path, language: str = DEFAULT_LANGUAGE) ->
             "it; if you run from source, install Tesseract with ben+eng data "
             "and make sure it is on PATH."
         )
-    cmd = build_command(tesseract, str(image_path), language)
+    cmd = build_command(tesseract, str(image_path), language, table_mode)
     env = dict(os.environ)
     tessdata = Path(tesseract).parent / "tessdata"
     if tessdata.is_dir():
@@ -81,16 +89,19 @@ def run_ocr_on_file(image_path: str | Path, language: str = DEFAULT_LANGUAGE) ->
     if proc.returncode != 0:
         detail = (proc.stderr or proc.stdout or "").strip().splitlines()
         raise OcrFailed(detail[0] if detail else "Tesseract failed.")
+    if table_mode:
+        return tsv_to_table(proc.stdout)
     return clean_ocr_text(proc.stdout)
 
 
-def run_ocr_on_image(image, language: str = DEFAULT_LANGUAGE) -> str:
+def run_ocr_on_image(image, language: str = DEFAULT_LANGUAGE,
+                     table_mode: bool = False) -> str:
     """OCR a PIL Image object via a temporary PNG."""
     with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tmp:
         tmp_path = tmp.name
     try:
         image.save(tmp_path, format="PNG")
-        return run_ocr_on_file(tmp_path, language)
+        return run_ocr_on_file(tmp_path, language, table_mode)
     finally:
         try:
             os.unlink(tmp_path)

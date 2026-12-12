@@ -11,6 +11,8 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 from . import __version__
+from .batch import (combined_text, filter_image_paths, run_batch,
+                    write_combined, write_per_file)
 from .capture import capture_region, upscale_for_ocr
 from .geometry import clamp_region, region_from_drag
 from .history import HistoryStore
@@ -81,8 +83,8 @@ class SnapOcrApp:
         self.root = root
         self.history = HistoryStore()
         root.title(f"Snap OCR {__version__} — Bangla + English screenshot to text")
-        root.geometry("760x560")
-        root.minsize(560, 420)
+        root.geometry("880x580")
+        root.minsize(640, 420)
 
         top = ttk.Frame(root, padding=10)
         top.pack(fill="x")
@@ -90,14 +92,22 @@ class SnapOcrApp:
                    command=self.start_capture).pack(side="left")
         ttk.Button(top, text="Open image…", command=self.open_image).pack(
             side="left", padx=6)
+        self.batch_button = ttk.Button(top, text="Batch images…",
+                                       command=self.open_batch)
+        self.batch_button.pack(side="left")
         ttk.Label(top, text="Language:").pack(side="left", padx=(12, 4))
         self.language_var = tk.StringVar(value="Bangla + English")
         ttk.Combobox(top, textvariable=self.language_var, state="readonly",
                      values=list(LANGUAGES), width=17).pack(side="left")
+        self.table_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(top, text="Table mode", variable=self.table_var).pack(
+            side="left", padx=(12, 0))
 
         self.status = ttk.Label(root, text="Ready. Capture a region or open an image.",
                                 padding=(10, 0))
         self.status.pack(fill="x")
+        self.progress = ttk.Progressbar(root, mode="determinate")
+        # Packed only while a batch is running.
 
         self.text = tk.Text(root, wrap="word", font=("Segoe UI", 12), undo=True)
         self.text.pack(fill="both", expand=True, padx=10, pady=8)
@@ -109,6 +119,15 @@ class SnapOcrApp:
             side="left", padx=6)
         ttk.Button(actions, text="Clear", command=lambda: self._set_text("")).pack(
             side="left")
+        self.save_all_button = ttk.Button(
+            actions, text="Save batch to one .txt…",
+            command=self.save_batch_combined, state="disabled")
+        self.save_all_button.pack(side="left", padx=(18, 6))
+        self.save_each_button = ttk.Button(
+            actions, text="Save batch per-file…",
+            command=self.save_batch_per_file, state="disabled")
+        self.save_each_button.pack(side="left")
+        self._batch_results = []
 
         ttk.Label(root, text="History (last 20 — click to load):",
                   padding=(10, 8, 10, 0)).pack(fill="x")
@@ -129,12 +148,15 @@ class SnapOcrApp:
             self._set_status("Capture cancelled.")
             return
         self._set_status("Reading text…")
-        threading.Thread(target=self._ocr_region, args=(region,), daemon=True).start()
+        language = LANGUAGES[self.language_var.get()]
+        threading.Thread(target=self._ocr_region,
+                         args=(region, language, self.table_var.get()),
+                         daemon=True).start()
 
-    def _ocr_region(self, region):
+    def _ocr_region(self, region, language, table_mode):
         try:
             image = upscale_for_ocr(capture_region(region))
-            text = run_ocr_on_image(image, LANGUAGES[self.language_var.get()])
+            text = run_ocr_on_image(image, language, table_mode)
         except (TesseractNotFound, OcrFailed) as exc:
             self.root.after(0, lambda: self._show_error(str(exc)))
             return
@@ -152,15 +174,79 @@ class SnapOcrApp:
         if not path:
             return
         self._set_status(f"Reading {Path(path).name}…")
-        threading.Thread(target=self._ocr_file, args=(path,), daemon=True).start()
+        language = LANGUAGES[self.language_var.get()]
+        threading.Thread(target=self._ocr_file,
+                         args=(path, language, self.table_var.get()),
+                         daemon=True).start()
 
-    def _ocr_file(self, path):
+    def _ocr_file(self, path, language, table_mode):
         try:
-            text = run_ocr_on_file(path, LANGUAGES[self.language_var.get()])
+            text = run_ocr_on_file(path, language, table_mode)
         except (TesseractNotFound, OcrFailed) as exc:
             self.root.after(0, lambda: self._show_error(str(exc)))
             return
         self.root.after(0, lambda: self._deliver(text, "image"))
+
+    def open_batch(self):
+        paths = filedialog.askopenfilenames(
+            title="Choose images to OCR",
+            filetypes=[("Images", "*.png *.jpg *.jpeg *.bmp *.webp *.tif *.tiff"),
+                       ("All files", "*.*")],
+        )
+        paths = filter_image_paths(paths)
+        if not paths:
+            return
+        language = LANGUAGES[self.language_var.get()]
+        table_mode = self.table_var.get()
+        self.batch_button.configure(state="disabled")
+        self.progress.configure(maximum=len(paths), value=0)
+        self.progress.pack(fill="x", padx=10, pady=(4, 0))
+        self._set_status(f"Batch: 0/{len(paths)}…")
+        threading.Thread(target=self._ocr_batch,
+                         args=(paths, language, table_mode), daemon=True).start()
+
+    def _ocr_batch(self, paths, language, table_mode):
+        def progress(done, total, result):
+            self.root.after(0, lambda: self._batch_progress(done, total, result))
+
+        results = run_batch(
+            paths,
+            lambda path: run_ocr_on_file(path, language, table_mode),
+            progress=progress,
+        )
+        self.root.after(0, lambda: self._batch_done(results))
+
+    def _batch_progress(self, done, total, result):
+        self.progress.configure(value=done)
+        state = "done" if result.ok else "failed"
+        self._set_status(f"Batch: {done}/{total} — {result.path.name} {state}")
+
+    def _batch_done(self, results):
+        self._batch_results = results
+        self.progress.pack_forget()
+        self.batch_button.configure(state="normal")
+        self.save_all_button.configure(state="normal")
+        self.save_each_button.configure(state="normal")
+        self._set_text(combined_text(results))
+        failed = sum(1 for r in results if not r.ok)
+        message = f"Batch finished: {len(results) - failed}/{len(results)} read."
+        if failed:
+            message += f" {failed} failed — see the notes in the text."
+        self._set_status(message)
+
+    def save_batch_combined(self):
+        path = filedialog.asksaveasfilename(
+            defaultextension=".txt", filetypes=[("Text files", "*.txt")],
+            initialfile="snap-ocr-batch.txt")
+        if path:
+            write_combined(self._batch_results, path)
+            self._set_status(f"Saved batch to {path}")
+
+    def save_batch_per_file(self):
+        folder = filedialog.askdirectory(title="Folder for the .txt files")
+        if folder:
+            written = write_per_file(self._batch_results, folder)
+            self._set_status(f"Saved {len(written)} .txt files to {folder}")
 
     def _deliver(self, text: str, source: str):
         if looks_empty(text):
@@ -171,7 +257,12 @@ class SnapOcrApp:
         self.copy_text(announce=False)
         self.history.add(text, source)
         self._refresh_history()
-        self._set_status(f"Done — {word_count(text)} words copied to clipboard.")
+        if "\t" in text:
+            rows = len(text.splitlines())
+            self._set_status(
+                f"Done — {rows} table rows copied. Paste into Excel or Sheets.")
+        else:
+            self._set_status(f"Done — {word_count(text)} words copied to clipboard.")
 
     def copy_text(self, announce: bool = True):
         text = self.text.get("1.0", "end").strip()
