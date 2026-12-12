@@ -7,6 +7,10 @@ your screen, and the recognized text is copied to your clipboard. You can
 also open an existing image file and OCR that instead. The last 20 results
 are kept in a small history list.
 
+Two extras for paperwork: **Table mode** keeps rows and columns apart so
+an account table or price list pastes into Excel as real cells, and
+**Batch images** OCRs many image files in one go.
+
 ## Download
 
 Grab `SnapOCR.exe` from the
@@ -29,6 +33,25 @@ The language selector switches between Bangla + English (default),
 English only, and Bangla only. Mixed text usually works best with the
 default.
 
+### Table mode
+
+Tick **Table mode** before capturing or opening an image of a table —
+a ledger page, a price list, a bill. The result is tab-separated text:
+paste it into Excel or Google Sheets and each value lands in its own
+cell. Empty cells stay empty. Check the pasted result before relying on
+it; a long entry that runs into the next column's space can merge two
+columns into one.
+
+### Batch images
+
+Click **Batch images…** and select as many image files as you like.
+Each one is OCR'd in turn (the progress bar and status line show where
+it is), and the combined result appears in the window, one section per
+file. A file that cannot be read is noted in its section and does not
+stop the rest. Afterwards, **Save batch to one .txt…** writes everything
+into a single file, or **Save batch per-file…** writes one `.txt` per
+image into a folder you choose. Table mode applies to batch runs too.
+
 ## Notes and limits
 
 - OCR quality depends on the source. Clear, large text on a plain
@@ -39,6 +62,9 @@ default.
   may be offset.
 - History is stored locally at `%APPDATA%\SnapOCR\history.json`.
   Nothing is uploaded anywhere; OCR runs fully offline.
+- Table mode detects columns from the gaps between words. Neat tables
+  with clear column spacing work best; cramped or skewed tables may
+  need manual fixing after pasting.
 
 ## Running from source
 
