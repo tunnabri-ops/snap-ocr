@@ -30,19 +30,16 @@ jobs:
       - name: Download Tesseract and language data
         shell: pwsh
         run: |
-          $installer = "$env:RUNNER_TEMP\tesseract-setup.exe"
-          Invoke-WebRequest `
-            -Uri "https://github.com/UB-Mannheim/tesseract/releases/download/v5.4.0.20240606/tesseract-ocr-w64-setup-5.4.0.20240606.exe" `
-            -OutFile $installer
-          Start-Process $installer -ArgumentList "/S", "/D=C:\tesseract" -Wait
-          if (-not (Test-Path "C:\tesseract\tesseract.exe")) {
+          choco install tesseract -y --no-progress
+          $src = "C:\Program Files\Tesseract-OCR"
+          if (-not (Test-Path "$src\tesseract.exe")) {
             throw "Tesseract install failed"
           }
           New-Item -ItemType Directory -Force vendor\tesseract\essdata | Out-Null
-          Copy-Item C:\tesseract\tesseract.exe vendor\tesseract\
-          Copy-Item C:\tesseract\*.dll vendor\tesseract\
-          if (Test-Path C:\tesseract\essdata\configs) {
-            Copy-Item C:\tesseract\essdata\configs vendor\tesseract\essdata\ -Recurse
+          Copy-Item "$src\tesseract.exe" vendor\tesseract\
+          Copy-Item "$src\*.dll" vendor\tesseract\
+          if (Test-Path "$src\essdata\configs") {
+            Copy-Item "$src\essdata\configs" vendor\tesseract\essdata\ -Recurse
           }
           foreach ($lang in @("eng", "ben")) {
             Invoke-WebRequest `
